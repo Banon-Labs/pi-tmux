@@ -5,6 +5,7 @@
 - Focus operations should be explicit `pane`/`window` kinds backed by `tmux select-pane` and `tmux select-window`; avoid exposing raw tmux focus passthrough.
 - Watch operations should poll a bounded recent capture window and clean up with a per-watch script/trap, while leaving `pi-semaphore` as the wait/coordination channel.
 - Lifecycle cleanup should be idempotent: close/kill operations must clean stale lock, idle, context, and watch state even when the caller only has a pane id, so repeated cleanup calls stay safe.
+- Keep a named transport seam between the extension tools and the script-backed helper so future backend swaps can change internals without changing the orchestration rail surface.
 ---
 
 ## PRD Run Context
@@ -134,4 +135,30 @@ Corrective Plan: N/A
     - Dead-pane inspection can behave differently from live-pane inspection, so completion should be detected explicitly from tmux pane state and cleanup should remain idempotent.
   - Useful context:
     - `tmux-close` is now the preferred repeated-cleanup path; `tmux-kill` remains the forceful variant when you want to terminate an active pane.
+---
+## 2026-03-29T14:11:59Z - US-006
+Session: N/A
+Review Outcome: PASS
+Trajectory: ON_TRACK
+Trajectory Notes: N/A
+Corrective Plan: N/A
+- What was implemented
+  - Added a named `TmuxTransport` seam in `extensions/tmux-transport.ts` and refactored the Pi tmux tools to call it, keeping the extension surface thin and backend-swappable.
+  - Updated the README to describe `pi-tmux` as an orchestration rail with an explicit policy boundary and future control-mode room.
+  - Preserved the stricter rail surface in `extensions/tmux.ts` while keeping raw tmux passthrough out of the public API.
+- Files changed
+  - extensions/tmux-transport.ts
+  - extensions/tmux.ts
+  - README.md
+  - AGENTS.md
+  - .gitignore
+  - .ralphi/prd.json
+  - .ralphi/progress.txt
+- **Learnings for future iterations:**
+  - Patterns discovered:
+    - Keeping a dedicated transport interface between the extension layer and `bin/pi-tmux` makes future backend swaps straightforward without expanding the public tool surface.
+  - Gotchas encountered:
+    - Generated ralphi runtime files (`.ralphi/runtime-state.json`, `.ralphi/.last-branch`) and local PRD scratch docs should stay ignored so `git add -A` does not scoop them into a feature commit.
+  - Useful context:
+    - The public docs now frame `pi-tmux` as an orchestration rail rather than a full tmux API, which matches the US-006 boundary.
 ---

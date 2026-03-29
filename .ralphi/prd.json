@@ -111,8 +111,8 @@
       ],
       "notes": "",
       "startedAt": "2026-03-29T13:49:50.546Z",
-      "updatedAt": "2026-03-29T14:03:46Z",
-      "completedAt": "2026-03-29T14:03:46Z"
+      "updatedAt": "2026-03-29T14:04:32.354Z",
+      "completedAt": "2026-03-29T14:04:32.354Z"
     },
     {
       "id": "US-006",
@@ -126,7 +126,7 @@
         "npx tsc --noEmit passes after the change."
       ],
       "priority": 6,
-      "status": "open",
+      "status": "done",
       "dependsOn": [
         "US-001",
         "US-002",
@@ -134,7 +134,10 @@
         "US-004",
         "US-005"
       ],
-      "notes": ""
+      "notes": "",
+      "startedAt": "2026-03-29T14:04:32.358Z",
+      "updatedAt": "2026-03-29T14:12:56.635Z",
+      "completedAt": "2026-03-29T14:12:56.635Z"
     }
   ]
 }

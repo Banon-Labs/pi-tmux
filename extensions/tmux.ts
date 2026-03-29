@@ -1,34 +1,24 @@
 /**
- * Tmux Extension (script-backed)
+ * Tmux orchestration rail (script-backed).
  *
- * Delegates tmux operations to ../bin/pi-tmux.
+ * Delegates tmux mechanics to a dedicated transport so the public tool surface
+ * stays policy-light and can swap to a future control-mode backend without
+ * changing callers.
  */
 
 import * as path from "node:path";
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { Type, type Static } from "@sinclair/typebox";
+import {
+  createScriptedTmuxTransport,
+  extractWatchLock,
+  outputText,
+} from "./tmux-transport";
 
 const TMUX_SCRIPT = path.resolve(__dirname, "../bin/pi-tmux");
 
 function isTmuxAvailable(): boolean {
   return !!process.env.TMUX;
-}
-
-async function runTmux(
-  pi: ExtensionAPI,
-  args: string[],
-  signal?: AbortSignal,
-): Promise<{ code: number; stdout: string; stderr: string }> {
-  return pi.exec("bash", [TMUX_SCRIPT, ...args], { signal });
-}
-
-function outputText(stdout: string, stderr: string): string {
-  const text = stdout.trim() || stderr.trim();
-  return text.length > 0 ? text : "(no output)";
-}
-
-function extractWatchLock(text: string): string | undefined {
-  return text.match(/lock '([^']+)'/)?.[1];
 }
 
 const tmuxLaunchIntentParams = Type.Union([
@@ -177,6 +167,8 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
+  const tmux = createScriptedTmuxTransport(pi, TMUX_SCRIPT);
+
   pi.registerTool({
     name: "tmux-launch",
     label: "Tmux Launch",
@@ -189,7 +181,7 @@ export default function (pi: ExtensionAPI) {
         args.push(...params.intent.argv);
       }
 
-      const result = await runTmux(pi, args, signal);
+      const result = await tmux.run(args, signal);
       const text = outputText(result.stdout, result.stderr);
 
       if (result.code !== 0) {
@@ -215,7 +207,7 @@ export default function (pi: ExtensionAPI) {
     parameters: tmuxFocusParams,
     async execute(_toolCallId, params, signal) {
       const args = ["focus", params.target.kind, params.target.name];
-      const result = await runTmux(pi, args, signal);
+      const result = await tmux.run(args, signal);
       const text = outputText(result.stdout, result.stderr);
 
       if (result.code !== 0) {
@@ -243,7 +235,7 @@ export default function (pi: ExtensionAPI) {
       const args = params.command
         ? ["bash", params.name, params.command]
         : ["bash", params.name];
-      const result = await runTmux(pi, args, signal);
+      const result = await tmux.run(args, signal);
       const text = outputText(result.stdout, result.stderr);
 
       if (result.code !== 0) {
@@ -269,7 +261,7 @@ export default function (pi: ExtensionAPI) {
     parameters: tmuxInspectParams,
     async execute(_toolCallId, params, signal) {
       const args = ["inspect", params.name];
-      const result = await runTmux(pi, args, signal);
+      const result = await tmux.run(args, signal);
       const text = outputText(result.stdout, result.stderr);
 
       if (result.code !== 0) {
@@ -295,7 +287,7 @@ export default function (pi: ExtensionAPI) {
     parameters: tmuxCaptureParams,
     async execute(_toolCallId, params, signal) {
       const args = ["capture", params.name, String(params.lines ?? 500)];
-      const result = await runTmux(pi, args, signal);
+      const result = await tmux.run(args, signal);
       let text = outputText(result.stdout, result.stderr);
 
       if (result.code !== 0) {
@@ -310,7 +302,7 @@ export default function (pi: ExtensionAPI) {
       let watchLock: string | undefined;
       if (params.watch) {
         const watchArgs = ["watch", params.name, params.watch];
-        const watchResult = await runTmux(pi, watchArgs, signal);
+        const watchResult = await tmux.run(watchArgs, signal);
         const watchText = watchResult.stdout.trim();
 
         if (watchResult.code !== 0) {
@@ -342,7 +334,7 @@ export default function (pi: ExtensionAPI) {
         ...(params.enter === false ? ["--no-enter"] : []),
         params.text,
       ];
-      const result = await runTmux(pi, args, signal);
+      const result = await tmux.run(args, signal);
       const text = outputText(result.stdout, result.stderr);
 
       if (result.code !== 0) {
@@ -368,7 +360,7 @@ export default function (pi: ExtensionAPI) {
     parameters: tmuxWatchParams,
     async execute(_toolCallId, params, signal) {
       const args = ["watch", params.name, params.pattern];
-      const result = await runTmux(pi, args, signal);
+      const result = await tmux.run(args, signal);
       const text = outputText(result.stdout, result.stderr);
       const watchLock = extractWatchLock(text);
 
@@ -395,7 +387,7 @@ export default function (pi: ExtensionAPI) {
     parameters: tmuxCloseParams,
     async execute(_toolCallId, params, signal) {
       const args = ["close", params.name];
-      const result = await runTmux(pi, args, signal);
+      const result = await tmux.run(args, signal);
       const text = outputText(result.stdout, result.stderr);
 
       if (result.code !== 0) {
@@ -420,7 +412,7 @@ export default function (pi: ExtensionAPI) {
     parameters: tmuxKillParams,
     async execute(_toolCallId, params, signal) {
       const args = ["kill", params.name];
-      const result = await runTmux(pi, args, signal);
+      const result = await tmux.run(args, signal);
       const text = outputText(result.stdout, result.stderr);
 
       if (result.code !== 0) {
@@ -454,7 +446,7 @@ export default function (pi: ExtensionAPI) {
         args.push(params.piArgs);
       }
 
-      const result = await runTmux(pi, args, signal);
+      const result = await tmux.run(args, signal);
       const text = outputText(result.stdout, result.stderr);
 
       if (result.code !== 0) {
@@ -475,7 +467,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("tmux-list", {
     description: "List active tmux panes",
     handler: async (_args, ctx) => {
-      const result = await runTmux(pi, ["list"]);
+      const result = await tmux.run(["list"]);
       const text = outputText(result.stdout, result.stderr);
       ctx.ui.notify(text, result.code === 0 ? "info" : "error");
     },

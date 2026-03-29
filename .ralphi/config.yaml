@@ -1,0 +1,24 @@
+# ralphi configuration
+# Auto-generated — edit as needed
+
+project:
+  name: "pi-tmux"
+  language: "TypeScript"
+
+commands:
+  typecheck: "npx tsc --noEmit"
+
+rules:
+  - "Use strict TypeScript checks for new code."
+  - "Prefer named exports in new utility modules."
+  - "Avoid default exports unless required by the Pi extension loader."
+  - "Keep tmux logic delegated to bin/pi-tmux and keep extensions thin."
+  - "Preserve non-interactive shell behavior in scripts and hooks."
+
+boundaries:
+  never_touch:
+    - "*.lock"
+    - ".env*"
+
+engine: "pi"
+max_retries: 3

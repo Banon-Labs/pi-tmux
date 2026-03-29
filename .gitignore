@@ -1,2 +1,5 @@
 node_modules/
 .DS_Store
+.ralphi/.last-branch
+.ralphi/runtime-state.json
+tasks/

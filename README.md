@@ -1,6 +1,6 @@
 # pi-tmux
 
-Tmux tools for [pi](https://github.com/badlogic/pi-mono) to run long-running commands and control panes by lock name.
+Orchestration rails for [pi](https://github.com/badlogic/pi-mono) to supervise tmux work with explicit lock names and bounded control.
 
 ## Requirements
 
@@ -60,7 +60,12 @@ This allows any agent in the same tmux server to control panes it did not spawn,
 
 - `shell` intent starts an interactive shell in the target directory
 - `command` intent accepts an argv list, with the executable as the first item
-- raw tmux command strings and passthrough mode are intentionally not exposed through `tmux-launch`
+
+## Policy boundary
+
+- This package intentionally exposes an orchestration rail, not a full tmux API.
+- Low-level tmux mechanics stay in `extensions/tmux-transport.ts` and `bin/pi-tmux`, which keeps the public tool surface policy-light and leaves room for a future control-mode-backed transport without changing external behavior.
+- Raw tmux command strings and passthrough mode are intentionally not exposed through `tmux-launch`.
 
 ## Example
 
