@@ -24,25 +24,35 @@ pi -e git:github.com/offline-ant/pi-tmux
 
 | Tool | Description |
 |------|-------------|
-| `tmux-bash` | Create a new tmux pane with a lock name and execute a command (defaults to `bash`) |
+| `tmux-launch` | Preferred entry point for supervised work. Launch a shell or structured command argv in a new pane with an explicit lock name and working directory. |
+| `tmux-bash` | Legacy convenience helper for launching a shell-oriented pane. Prefer `tmux-launch` for new orchestration flows. |
 | `tmux-capture` | Capture output from a pane by lock name or pane id |
+| `tmux-inspect` | Inspect a pane by lock name or pane id and return observable state for safe targeting |
 | `tmux-send` | Send text or keys to a pane by lock name or pane id; for coordinated workflows, pair with `semaphore_wait` on the same lock name (unless the command launches a nested pi, then wait on the inner lock) |
 | `tmux-kill` | Kill a pane by lock name or pane id |
 | `tmux-coding-agent` | Spawn a pi coding agent in a pane and return startup output |
 
 ## Lock + Pane Mapping
 
-`tmux-bash` creates a lock in `/tmp/pi-semaphores/<name>`.
+`tmux-launch` creates a lock in `/tmp/pi-semaphores/<name>`.
 
 - The lock file content is the tmux pane id (for example `%42`)
 - Control tools resolve `<name> -> pane id` and target that pane
-- When the command exits, the lock is removed and `idle:<name>` is written
+- When the launched command exits, the lock is removed and `idle:<name>` is written
 
 This allows any agent in the same tmux server to control panes it did not spawn, as long as it knows the lock name.
 
+## Launch intents
+
+`tmux-launch` keeps the launch surface structured:
+
+- `shell` intent starts an interactive shell in the target directory
+- `command` intent accepts an argv list, with the executable as the first item
+- raw tmux command strings and passthrough mode are intentionally not exposed through `tmux-launch`
+
 ## Example
 
-1. Start: `tmux-bash` with name `worker` and command `npm run dev`
+1. Start: `tmux-launch` with name `worker`, cwd `../project`, intent `command`, argv `npm run dev`
 2. Capture: `tmux-capture` with name `worker`
 3. Send keys: `tmux-send` with name `worker` and text `C-c`
 4. Kill: `tmux-kill` with name `worker`

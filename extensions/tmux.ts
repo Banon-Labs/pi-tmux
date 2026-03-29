@@ -27,6 +27,36 @@ function outputText(stdout: string, stderr: string): string {
   return text.length > 0 ? text : "(no output)";
 }
 
+const tmuxLaunchIntentParams = Type.Union([
+  Type.Object({
+    kind: Type.Literal("shell"),
+  }),
+  Type.Object({
+    kind: Type.Literal("command"),
+    argv: Type.Array(
+      Type.String({
+        description: "Command argument. The first item is the executable.",
+      }),
+      {
+        description: "Structured argv for the command to run.",
+        minItems: 1,
+      },
+    ),
+  }),
+]);
+export type TmuxLaunchIntentInput = Static<typeof tmuxLaunchIntentParams>;
+
+const tmuxLaunchParams = Type.Object({
+  name: Type.String({
+    description: "Lock name for the spawned tmux pane",
+  }),
+  cwd: Type.String({
+    description: "Working directory for the new tmux pane",
+  }),
+  intent: tmuxLaunchIntentParams,
+});
+export type TmuxLaunchInput = Static<typeof tmuxLaunchParams>;
+
 const tmuxBashParams = Type.Object({
   name: Type.String({
     description: "Lock name for the spawned tmux pane",
@@ -37,6 +67,13 @@ const tmuxBashParams = Type.Object({
 });
 export type TmuxBashInput = Static<typeof tmuxBashParams>;
 
+const tmuxInspectParams = Type.Object({
+  name: Type.String({
+    description: "Lock name or pane id (e.g., worker or %12)",
+  }),
+});
+export type TmuxInspectInput = Static<typeof tmuxInspectParams>;
+
 const tmuxCaptureParams = Type.Object({
   name: Type.String({
     description: "Lock name or pane id (e.g., worker or %12)",
@@ -46,7 +83,8 @@ const tmuxCaptureParams = Type.Object({
   ),
   watch: Type.Optional(
     Type.String({
-      description: "Regex pattern — sets up a semaphore_wait lock that releases when the pattern appears in new pane output.",
+      description:
+        "Regex pattern — sets up a semaphore_wait lock that releases when the pattern appears in new pane output.",
     }),
   ),
 });
@@ -105,10 +143,40 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "tmux-launch",
+    label: "Tmux Launch",
+    description:
+      "Preferred entry point for supervised work. Launch a shell or structured command argv in a tmux pane with an explicit lock name and working directory.",
+    parameters: tmuxLaunchParams,
+    async execute(_toolCallId, params, signal) {
+      const args = ["launch", params.name, params.cwd, params.intent.kind];
+      if (params.intent.kind === "command") {
+        args.push(...params.intent.argv);
+      }
+
+      const result = await runTmux(pi, args, signal);
+      const text = outputText(result.stdout, result.stderr);
+
+      if (result.code !== 0) {
+        return {
+          content: [{ type: "text", text }],
+          details: { code: result.code, args },
+          isError: true,
+        };
+      }
+
+      return {
+        content: [{ type: "text", text }],
+        details: { code: result.code, args },
+      };
+    },
+  });
+
+  pi.registerTool({
     name: "tmux-bash",
     label: "Tmux Bash",
     description:
-      "Create a new tmux pane with the given lock name and execute a command. Use ONLY for long-running processes (servers, watch commands, builds >30s).",
+      "Create a new tmux pane with the given lock name and execute a command. Use ONLY for long-running processes (servers, watch commands, builds >30s). Prefer tmux-launch for structured supervised work.",
     parameters: tmuxBashParams,
     async execute(_toolCallId, params, signal) {
       const args = params.command
@@ -120,6 +188,32 @@ export default function (pi: ExtensionAPI) {
       if (result.code !== 0) {
         return {
           content: [{ type: "text", text: text }],
+          details: { code: result.code, args },
+          isError: true,
+        };
+      }
+
+      return {
+        content: [{ type: "text", text }],
+        details: { code: result.code, args },
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "tmux-inspect",
+    label: "Tmux Inspect",
+    description:
+      "Inspect a pane by lock name or pane id and return observable state for safe targeting.",
+    parameters: tmuxInspectParams,
+    async execute(_toolCallId, params, signal) {
+      const args = ["inspect", params.name];
+      const result = await runTmux(pi, args, signal);
+      const text = outputText(result.stdout, result.stderr);
+
+      if (result.code !== 0) {
+        return {
+          content: [{ type: "text", text }],
           details: { code: result.code, args },
           isError: true,
         };
@@ -146,7 +240,7 @@ export default function (pi: ExtensionAPI) {
       if (result.code !== 0) {
         return {
           content: [{ type: "text", text }],
-          details: { code: result.code, args },
+          details: { code: result.code, args, watchLock: undefined },
           isError: true,
         };
       }
@@ -168,9 +262,10 @@ export default function (pi: ExtensionAPI) {
         }
       }
 
+      const details = { code: result.code, args, watchLock };
       return {
         content: [{ type: "text", text }],
-        details: { code: result.code, args, watchLock },
+        details,
       };
     },
   });

@@ -1,0 +1,61 @@
+## Codebase Patterns
+- Use a structured `tmux-launch` entry point for supervised work: explicit `name`, `cwd`, and `intent` (`shell` or structured `command` argv) instead of raw tmux command strings.
+- Keep the tmux lock-to-pane mapping stable by writing the pane id immediately on launch and cleaning up via the pane-exit wrapper.
+- Inspect operations should resolve the target first, then query fixed tmux fields in one snapshot and include an explicit `safe_to_interact` summary derived from dead/copy-mode state.
+---
+
+## PRD Run Context
+PRD Branch: ralph/safe-tmux-orchestration-rails
+Started: 2026-03-29T13:06:46.015Z
+---
+
+## 2026-03-29T13:15:54Z - US-001
+Session: N/A
+Review Outcome: PASS
+Trajectory: ON_TRACK
+Trajectory Notes: N/A
+Corrective Plan: N/A
+- What was implemented
+  - Added a structured `tmux-launch` operation for supervised pane startup with explicit cwd and intent.
+  - Kept `tmux-bash` as a legacy helper, but updated docs to prefer `tmux-launch`.
+  - Added a TypeScript project config so `npx tsc --noEmit` actually runs in this repo.
+  - Verified launch/capture behavior in tmux with a real pane.
+- Files changed
+  - extensions/tmux.ts
+  - bin/pi-tmux
+  - README.md
+  - tsconfig.json
+- **Learnings for future iterations:**
+  - Patterns discovered:
+    - Safe launches should stay structured (`shell` vs argv `command`) and keep raw tmux passthrough out of the public API.
+  - Gotchas encountered:
+    - This repo needed a `tsconfig.json` before `npx tsc --noEmit` could be used as the acceptance check.
+    - Captured dead panes are cleaned up by `tmux capture`, which is handy for launch smoke tests.
+  - Useful context:
+    - `tmux-launch` now creates the stable lock mapping expected by downstream operations.
+---
+## 2026-03-29T13:24:18Z - US-002
+Session: N/A
+Review Outcome: PASS
+Trajectory: ON_TRACK
+Trajectory Notes: N/A
+Corrective Plan: N/A
+- What was implemented
+  - Added a new `tmux-inspect` tool in the extension and a matching `bin/pi-tmux inspect` command for safe pane targeting.
+  - Inspect now returns pane id, session/window location, current command/path, pid, title, active/alive/dead/copy-mode state, and a `safe_to_interact` summary.
+  - Updated the README tool table and marked US-002 done in the PRD.
+- Files changed
+  - extensions/tmux.ts
+  - bin/pi-tmux
+  - README.md
+  - .ralphi/prd.json
+  - .ralphi/progress.txt
+- **Learnings for future iterations:**
+  - Patterns discovered:
+    - Fixed-format tmux snapshots are a good fit for safe inspection and targeting.
+  - Gotchas encountered:
+    - `tmux display-message` works well as the primary snapshot path, with a `list-panes` fallback helping keep inspect resilient.
+    - Verification should cover both lock-name resolution and direct pane-id targeting.
+  - Useful context:
+    - `safe_to_interact` is derived from dead/copy-mode state, so supervisors can quickly decide whether to send input.
+---

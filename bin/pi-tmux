@@ -198,6 +198,76 @@ strip_startup_help() {
   '
 }
 
+build_launch_command() {
+  local lock_name="$1"
+  shift
+
+  local quoted_command
+  quoted_command="$(printf '%q ' "$@")"
+  quoted_command="${quoted_command% }"
+
+  cat <<EOF
+if ( ${quoted_command} ); then status=0; else status=\$?; fi; rm -f '$(lock_path "$lock_name")'; printf '%s\n' "\${TMUX_PANE:-}" > '$(idle_path "$lock_name")'; exit \$status
+EOF
+}
+
+cmd_launch() {
+  require_tmux
+  ensure_lock_dir
+
+  local requested_name="${1:-}"
+  local folder="${2:-}"
+  local intent="${3:-}"
+  shift 3 || true
+
+  [[ -n "$requested_name" ]] || { echo "error: launch requires <lock-name> <cwd> <shell|command> [argv...]" >&2; return 1; }
+  [[ -n "$folder" ]] || { echo "error: launch requires <lock-name> <cwd> <shell|command> [argv...]" >&2; return 1; }
+  [[ -d "$folder" ]] || { echo "error: launch requires an existing working directory" >&2; return 1; }
+
+  local safe_name
+  safe_name="$(sanitize_name "$requested_name")"
+  [[ -n "$safe_name" ]] || { echo "error: invalid lock name" >&2; return 1; }
+
+  local lock_name
+  lock_name="$(find_unique_lock_name "$safe_name")"
+
+  local -a command_argv=()
+  case "$intent" in
+    shell)
+      command_argv=("${SHELL:-bash}")
+      ;;
+    command)
+      [[ $# -gt 0 ]] || { echo "error: launch command intent requires a program and arguments" >&2; return 1; }
+      command_argv=("$@")
+      ;;
+    *)
+      echo "error: launch intent must be 'shell' or 'command'" >&2
+      return 1
+      ;;
+  esac
+
+  local wrapped_command
+  wrapped_command="$(build_launch_command "$lock_name" "${command_argv[@]}")"
+
+  local pane_id
+  if ! pane_id="$(tmux new-window -n "$lock_name" -d -P -F '#{pane_id}' -e "PI_LOCK_NAME=$lock_name" -c "$folder" -- bash -lc "$wrapped_command" 2>&1)"; then
+    echo "error: failed to create tmux pane: $pane_id" >&2
+    return 1
+  fi
+
+  printf '%s\n' "$pane_id" > "$(lock_path "$lock_name")"
+  tmux set-option -g remain-on-exit on >/dev/null 2>&1 || true
+
+  echo "Created '$lock_name'"
+  echo "Intent: $intent"
+  echo "Command: ${command_argv[*]}"
+
+  if [[ "$lock_name" != "$safe_name" ]]; then
+    echo
+    echo "⚠️  WARNING: Lock name '$safe_name' was already in use — renamed to '$lock_name'."
+    echo "   Use semaphore_wait('$lock_name') to wait for this pane, NOT '$safe_name'."
+  fi
+}
 cmd_bash() {
   require_tmux
   ensure_lock_dir
@@ -352,6 +422,79 @@ cleanup_target_mapping() {
     rm -f -- "$(lock_path "${safe_name}:context")"
     clear_coding_agent_state "$safe_name"
   fi
+}
+
+cmd_inspect() {
+  require_tmux
+
+  local target="${1:-}"
+  [[ -n "$target" ]] || { echo "error: inspect requires <lock-name|pane-id>" >&2; return 1; }
+
+  local pane
+  pane="$(resolve_pane "$target")"
+
+  local format=$'#{pane_id}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_pid}\t#{pane_title}\t#{pane_active}\t#{pane_in_mode}\t#{pane_dead}'
+  local row
+  row="$(tmux display-message -p -t "$pane" -F "$format" 2>/dev/null || true)"
+  if [[ -z "$row" ]]; then
+    row="$(tmux list-panes -a -F "$format" | awk -F '\t' -v pane="$pane" '$1 == pane { print; found = 1; exit } END { if (!found) exit 1 }' 2>/dev/null || true)"
+  fi
+
+  [[ -n "$row" ]] || { echo "error: failed to inspect pane '$target'" >&2; return 1; }
+
+  local resolved_pane session_name window_index pane_index current_command current_path pane_pid pane_title pane_active pane_in_mode pane_dead
+  IFS=$'\t' read -r resolved_pane session_name window_index pane_index current_command current_path pane_pid pane_title pane_active pane_in_mode pane_dead <<<"$row"
+
+  local pane_alive_label="yes"
+  local pane_dead_label="no"
+  local pane_active_label="no"
+  local pane_copy_mode_label="no"
+  local safe_to_interact="yes"
+  local -a notes=()
+
+  if [[ "$pane_active" == "1" ]]; then
+    pane_active_label="yes"
+  fi
+
+  if [[ "$pane_dead" == "1" ]]; then
+    pane_alive_label="no"
+    pane_dead_label="yes"
+    safe_to_interact="no"
+    notes+=("pane is dead")
+  fi
+
+  if [[ "$pane_in_mode" == "1" ]]; then
+    pane_copy_mode_label="yes"
+    safe_to_interact="no"
+    notes+=("copy mode is active")
+  fi
+
+  if [[ ${#notes[@]} -eq 0 ]]; then
+    notes+=("ready to interact")
+  fi
+
+  local safety_notes=""
+  local note
+  for note in "${notes[@]}"; do
+    if [[ -n "$safety_notes" ]]; then
+      safety_notes+=", "
+    fi
+    safety_notes+="$note"
+  done
+
+  printf 'target: %s\n' "$target"
+  printf 'resolved_pane: %s\n' "$resolved_pane"
+  printf 'location: %s:%s.%s\n' "$session_name" "$window_index" "$pane_index"
+  printf 'current_command: %s\n' "$current_command"
+  printf 'current_path: %s\n' "$current_path"
+  printf 'pane_pid: %s\n' "$pane_pid"
+  printf 'pane_title: %s\n' "$pane_title"
+  printf 'pane_active: %s\n' "$pane_active_label"
+  printf 'pane_alive: %s\n' "$pane_alive_label"
+  printf 'pane_dead: %s\n' "$pane_dead_label"
+  printf 'pane_in_copy_mode: %s\n' "$pane_copy_mode_label"
+  printf 'safe_to_interact: %s\n' "$safe_to_interact"
+  printf 'safety_notes: %s\n' "$safety_notes"
 }
 
 cmd_capture() {
@@ -699,8 +842,10 @@ cmd_list() {
 usage() {
   cat <<'EOF'
 Usage:
+  pi-tmux launch <lock-name> <cwd> <shell|command> [argv...]
   pi-tmux bash <lock-name> [command...]
   pi-tmux capture <lock-name|pane-id> [lines]
+  pi-tmux inspect <lock-name|pane-id>
   pi-tmux send <lock-name|pane-id> [--no-enter] <text...>
   pi-tmux kill <lock-name|pane-id>
   pi-tmux watch <lock-name> <pattern>
@@ -714,8 +859,10 @@ main() {
   shift || true
 
   case "$cmd" in
+    launch) cmd_launch "$@" ;;
     bash) cmd_bash "$@" ;;
     capture) cmd_capture "$@" ;;
+    inspect) cmd_inspect "$@" ;;
     send) cmd_send "$@" ;;
     kill) cmd_kill "$@" ;;
     watch) cmd_watch "$@" ;;
