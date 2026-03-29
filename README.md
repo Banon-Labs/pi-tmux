@@ -27,11 +27,12 @@ pi -e git:github.com/offline-ant/pi-tmux
 | `tmux-launch` | Preferred entry point for supervised work. Launch a shell or structured command argv in a new pane with an explicit lock name and working directory. |
 | `tmux-bash` | Legacy convenience helper for launching a shell-oriented pane. Prefer `tmux-launch` for new orchestration flows. |
 | `tmux-capture` | Capture output from a pane by lock name or pane id |
-| `tmux-inspect` | Inspect a pane by lock name or pane id and return observable state for safe targeting |
+| `tmux-inspect` | Inspect a pane by lock name or pane id and return observable state, including lifecycle/completion state, for safe targeting |
 | `tmux-focus` | Focus a pane or its containing window by lock name or pane id |
 | `tmux-send` | Send text or keys to a pane by lock name or pane id; for coordinated workflows, pair with `semaphore_wait` on the same lock name (unless the command launches a nested pi, then wait on the inner lock) |
 | `tmux-watch` | Watch a pane or lock name for a bounded regex pattern and return the semaphore lock to wait on |
-| `tmux-kill` | Kill a pane by lock name or pane id |
+| `tmux-close` | Close a pane by lock name or pane id, cleaning lock and transient watch state even if it already exited |
+| `tmux-kill` | Force-kill a pane by lock name or pane id and clean up lifecycle state |
 | `tmux-coding-agent` | Spawn a pi coding agent in a pane and return startup output |
 
 ## Lock + Pane Mapping
@@ -41,6 +42,8 @@ pi -e git:github.com/offline-ant/pi-tmux
 - The lock file content is the tmux pane id (for example `%42`)
 - Control tools resolve `<name> -> pane id` and target that pane
 - When the launched command exits, the lock is removed and `idle:<name>` is written
+- `tmux-inspect` reports `lifecycle_state: running|completed` so supervisors can detect completion explicitly
+- `tmux-close` is idempotent and cleans up stale lock/watch state even when the pane already exited
 
 This allows any agent in the same tmux server to control panes it did not spawn, as long as it knows the lock name.
 
@@ -65,7 +68,8 @@ This allows any agent in the same tmux server to control panes it did not spawn,
 2. Watch: `tmux-watch` with name `worker` and pattern `ready`
 3. Capture: `tmux-capture` with name `worker`
 4. Send keys: `tmux-send` with name `worker` and text `C-c`
-5. Kill: `tmux-kill` with name `worker`
+5. Close: `tmux-close` with name `worker`
+6. Force cleanup if needed: `tmux-kill` with name `worker`
 
 Spawn a coding agent:
 

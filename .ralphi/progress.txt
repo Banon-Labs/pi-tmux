@@ -4,6 +4,7 @@
 - Inspect operations should resolve the target first, then query fixed tmux fields in one snapshot and include an explicit `safe_to_interact` summary derived from dead/copy-mode state.
 - Focus operations should be explicit `pane`/`window` kinds backed by `tmux select-pane` and `tmux select-window`; avoid exposing raw tmux focus passthrough.
 - Watch operations should poll a bounded recent capture window and clean up with a per-watch script/trap, while leaving `pi-semaphore` as the wait/coordination channel.
+- Lifecycle cleanup should be idempotent: close/kill operations must clean stale lock, idle, context, and watch state even when the caller only has a pane id, so repeated cleanup calls stay safe.
 ---
 
 ## PRD Run Context
@@ -108,4 +109,29 @@ Corrective Plan: N/A
   - Gotchas encountered:
     - When testing send/watch rails, a detached tmux session plus a temporary log file made it easy to prove both behavior and cleanup.
     - `tmux-watch` should return a semaphore lock name; `pi-semaphore` still stays on the wait side, not the transport side.
+---
+
+## 2026-03-29T14:03:46Z - US-005
+Session: N/A
+Review Outcome: PASS
+Trajectory: ON_TRACK
+Trajectory Notes: N/A
+Corrective Plan: N/A
+- What was implemented
+  - Added idempotent lifecycle cleanup rails with `tmux-close` plus a safer `tmux-kill` path that clean lock/watch state even when the pane already exited.
+  - Extended `tmux-inspect` with explicit lifecycle/completion state and ensured dead-pane capture paths clean up target state for both lock-name and pane-id callers.
+  - Updated the README, PRD, and progress log to document the lifecycle rail and mark US-005 done.
+- Files changed
+  - bin/pi-tmux
+  - extensions/tmux.ts
+  - README.md
+  - .ralphi/prd.json
+  - .ralphi/progress.txt
+- **Learnings for future iterations:**
+  - Patterns discovered:
+    - Lifecycle cleanup is safest when it scans lock files back to the originating primary name, so pane-id callers can still clear watch/context/idle state deterministically.
+  - Gotchas encountered:
+    - Dead-pane inspection can behave differently from live-pane inspection, so completion should be detected explicitly from tmux pane state and cleanup should remain idempotent.
+  - Useful context:
+    - `tmux-close` is now the preferred repeated-cleanup path; `tmux-kill` remains the forceful variant when you want to terminate an active pane.
 ---

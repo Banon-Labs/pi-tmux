@@ -422,6 +422,53 @@ cleanup_target_mapping() {
   fi
 }
 
+cleanup_target_state_for_pane() {
+  local pane="${1:-}"
+  [[ -n "$pane" ]] || return 0
+
+  ensure_lock_dir
+
+  local -A seen=()
+  local f base primary
+  shopt -s nullglob
+  for f in "$LOCK_DIR"/*; do
+    [[ -f "$f" ]] || continue
+    [[ "$(head -n 1 "$f" 2>/dev/null || true)" == "$pane" ]] || continue
+
+    base="${f##*/}"
+    primary="$base"
+    if [[ "$base" == $IDLE_PREFIX* ]]; then
+      primary="${base#$IDLE_PREFIX}"
+    elif [[ "$base" == *:watch* ]]; then
+      primary="${base%%:watch*}"
+    elif [[ "$base" == *:context ]]; then
+      primary="${base%:context}"
+    fi
+
+    [[ -n "$primary" ]] || continue
+    if [[ -z "${seen[$primary]:-}" ]]; then
+      seen["$primary"]=1
+      cleanup_target_mapping "$primary"
+    fi
+  done
+  shopt -u nullglob
+}
+
+cleanup_target_state() {
+  local target="${1:-}"
+  [[ -n "$target" ]] || return 0
+
+  if [[ "$target" == %* ]]; then
+    cleanup_target_state_for_pane "$target"
+    return 0
+  fi
+
+  local safe_name
+  safe_name="$(sanitize_name "$target")"
+  [[ -n "$safe_name" ]] || return 0
+  cleanup_target_mapping "$safe_name"
+}
+
 cmd_inspect() {
   require_tmux
 
@@ -448,6 +495,8 @@ cmd_inspect() {
   local pane_active_label="no"
   local pane_copy_mode_label="no"
   local safe_to_interact="yes"
+  local lifecycle_state="running"
+  local lifecycle_notes="pane is active"
   local -a notes=()
 
   if [[ "$pane_active" == "1" ]]; then
@@ -458,6 +507,8 @@ cmd_inspect() {
     pane_alive_label="no"
     pane_dead_label="yes"
     safe_to_interact="no"
+    lifecycle_state="completed"
+    lifecycle_notes="pane exited; close will clean up lock and watch state"
     notes+=("pane is dead")
   fi
 
@@ -480,19 +531,37 @@ cmd_inspect() {
     safety_notes+="$note"
   done
 
-  printf 'target: %s\n' "$target"
-  printf 'resolved_pane: %s\n' "$resolved_pane"
-  printf 'location: %s:%s.%s\n' "$session_name" "$window_index" "$pane_index"
-  printf 'current_command: %s\n' "$current_command"
-  printf 'current_path: %s\n' "$current_path"
-  printf 'pane_pid: %s\n' "$pane_pid"
-  printf 'pane_title: %s\n' "$pane_title"
-  printf 'pane_active: %s\n' "$pane_active_label"
-  printf 'pane_alive: %s\n' "$pane_alive_label"
-  printf 'pane_dead: %s\n' "$pane_dead_label"
-  printf 'pane_in_copy_mode: %s\n' "$pane_copy_mode_label"
-  printf 'safe_to_interact: %s\n' "$safe_to_interact"
-  printf 'safety_notes: %s\n' "$safety_notes"
+  printf 'target: %s
+' "$target"
+  printf 'resolved_pane: %s
+' "$resolved_pane"
+  printf 'location: %s:%s.%s
+' "$session_name" "$window_index" "$pane_index"
+  printf 'current_command: %s
+' "$current_command"
+  printf 'current_path: %s
+' "$current_path"
+  printf 'pane_pid: %s
+' "$pane_pid"
+  printf 'pane_title: %s
+' "$pane_title"
+  printf 'pane_active: %s
+' "$pane_active_label"
+  printf 'pane_alive: %s
+' "$pane_alive_label"
+  printf 'pane_dead: %s
+' "$pane_dead_label"
+  printf 'pane_in_copy_mode: %s
+' "$pane_copy_mode_label"
+  printf 'safe_to_interact: %s
+' "$safe_to_interact"
+  printf 'lifecycle_state: %s
+' "$lifecycle_state"
+  printf 'lifecycle_notes: %s
+' "$lifecycle_notes"
+  printf 'safety_notes: %s
+' "$safety_notes"
+
 }
 
 cmd_focus() {
@@ -570,8 +639,9 @@ cmd_capture() {
 
   if (( pane_dead )); then
     tmux kill-pane -t "$pane" >/dev/null 2>&1 || true
-    cleanup_target_mapping "$target"
+    cleanup_target_state "$target"
   fi
+
 
   printf '%s\n' "$output"
 }
@@ -651,29 +721,62 @@ cmd_send() {
   fi
 }
 
+cmd_close() {
+  require_tmux
+
+  local target="${1:-}"
+  [[ -n "$target" ]] || { echo "error: close requires <lock-name|pane-id>" >&2; return 1; }
+
+  local display_target="$target"
+  local pane=""
+  if [[ "$target" == %* ]]; then
+    pane="$target"
+  else
+    local safe_name
+    safe_name="$(sanitize_name "$target")"
+    [[ -n "$safe_name" ]] || { echo "error: invalid target name" >&2; return 1; }
+    display_target="$safe_name"
+    pane="$(resolve_pane "$safe_name" 2>/dev/null || true)"
+  fi
+
+  if [[ -n "$pane" ]]; then
+    local pane_dead
+    pane_dead="$(tmux display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null || true)"
+    if [[ "$pane_dead" != "1" && -n "$pane_dead" ]]; then
+      tmux kill-pane -t "$pane" >/dev/null 2>&1 || true
+    fi
+  fi
+
+  cleanup_target_state "$target"
+  echo "Closed '$display_target'."
+}
+
 cmd_kill() {
   require_tmux
 
   local target="${1:-}"
   [[ -n "$target" ]] || { echo "error: kill requires <lock-name|pane-id>" >&2; return 1; }
 
-  local pane
-  pane="$(resolve_pane "$target")"
-
-  tmux kill-pane -t "$pane"
-
   local display_target="$target"
-  if [[ "$target" != %* ]]; then
+  local pane=""
+  if [[ "$target" == %* ]]; then
+    pane="$target"
+  else
     local safe_name
     safe_name="$(sanitize_name "$target")"
-    cleanup_target_mapping "$safe_name"
+    [[ -n "$safe_name" ]] || { echo "error: invalid target name" >&2; return 1; }
     display_target="$safe_name"
-  else
-    display_target="$pane"
+    pane="$(resolve_pane "$safe_name" 2>/dev/null || true)"
   fi
 
+  if [[ -n "$pane" ]]; then
+    tmux kill-pane -t "$pane" >/dev/null 2>&1 || true
+  fi
+
+  cleanup_target_state "$target"
   echo "Killed '$display_target'."
 }
+
 
 cmd_coding_agent() {
   require_tmux
@@ -884,6 +987,7 @@ Usage:
   pi-tmux capture <lock-name|pane-id> [lines]
   pi-tmux inspect <lock-name|pane-id>
   pi-tmux send <lock-name|pane-id> [--no-enter] <text...>
+  pi-tmux close <lock-name|pane-id>
   pi-tmux kill <lock-name|pane-id>
   pi-tmux watch <lock-name|pane-id> <pattern>
   pi-tmux coding-agent <lock-name> <folder> [pi args...]
@@ -902,6 +1006,7 @@ main() {
     capture) cmd_capture "$@" ;;
     inspect) cmd_inspect "$@" ;;
     send) cmd_send "$@" ;;
+    close) cmd_close "$@" ;;
     kill) cmd_kill "$@" ;;
     watch) cmd_watch "$@" ;;
     coding-agent) cmd_coding_agent "$@" ;;

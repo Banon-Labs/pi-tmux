@@ -141,6 +141,9 @@ const tmuxKillParams = Type.Object({
 });
 export type TmuxKillInput = Static<typeof tmuxKillParams>;
 
+const tmuxCloseParams = tmuxKillParams;
+export type TmuxCloseInput = Static<typeof tmuxCloseParams>;
+
 const tmuxCodingAgentParams = Type.Object({
   name: Type.String({
     description: "Lock name for the coding agent",
@@ -262,7 +265,7 @@ export default function (pi: ExtensionAPI) {
     name: "tmux-inspect",
     label: "Tmux Inspect",
     description:
-      "Inspect a pane by lock name or pane id and return observable state for safe targeting.",
+      "Inspect a pane by lock name or pane id and return observable state, including lifecycle/completion state, for safe targeting.",
     parameters: tmuxInspectParams,
     async execute(_toolCallId, params, signal) {
       const args = ["inspect", params.name];
@@ -385,9 +388,35 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "tmux-close",
+    label: "Tmux Close",
+    description:
+      "Close a tmux pane by lock name or pane id, cleaning lock and transient watch state even if it already exited.",
+    parameters: tmuxCloseParams,
+    async execute(_toolCallId, params, signal) {
+      const args = ["close", params.name];
+      const result = await runTmux(pi, args, signal);
+      const text = outputText(result.stdout, result.stderr);
+
+      if (result.code !== 0) {
+        return {
+          content: [{ type: "text", text }],
+          details: { code: result.code, args },
+          isError: true,
+        };
+      }
+
+      return {
+        content: [{ type: "text", text }],
+        details: { code: result.code, args },
+      };
+    },
+  });
+
+  pi.registerTool({
     name: "tmux-kill",
     label: "Tmux Kill",
-    description: "Kill a tmux pane by lock name or pane id.",
+    description: "Force-kill a tmux pane by lock name or pane id and clean up lifecycle state.",
     parameters: tmuxKillParams,
     async execute(_toolCallId, params, signal) {
       const args = ["kill", params.name];
