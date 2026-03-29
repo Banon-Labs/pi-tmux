@@ -28,7 +28,9 @@ pi -e git:github.com/offline-ant/pi-tmux
 | `tmux-bash` | Legacy convenience helper for launching a shell-oriented pane. Prefer `tmux-launch` for new orchestration flows. |
 | `tmux-capture` | Capture output from a pane by lock name or pane id |
 | `tmux-inspect` | Inspect a pane by lock name or pane id and return observable state for safe targeting |
+| `tmux-focus` | Focus a pane or its containing window by lock name or pane id |
 | `tmux-send` | Send text or keys to a pane by lock name or pane id; for coordinated workflows, pair with `semaphore_wait` on the same lock name (unless the command launches a nested pi, then wait on the inner lock) |
+| `tmux-watch` | Watch a pane or lock name for a bounded regex pattern and return the semaphore lock to wait on |
 | `tmux-kill` | Kill a pane by lock name or pane id |
 | `tmux-coding-agent` | Spawn a pi coding agent in a pane and return startup output |
 
@@ -42,6 +44,13 @@ pi -e git:github.com/offline-ant/pi-tmux
 
 This allows any agent in the same tmux server to control panes it did not spawn, as long as it knows the lock name.
 
+## Focus targets
+
+`tmux-focus` intentionally supports only two target kinds:
+
+- `pane` uses `tmux select-pane` on the resolved pane.
+- `window` uses `tmux select-window` on the resolved pane's window.
+
 ## Launch intents
 
 `tmux-launch` keeps the launch surface structured:
@@ -53,9 +62,10 @@ This allows any agent in the same tmux server to control panes it did not spawn,
 ## Example
 
 1. Start: `tmux-launch` with name `worker`, cwd `../project`, intent `command`, argv `npm run dev`
-2. Capture: `tmux-capture` with name `worker`
-3. Send keys: `tmux-send` with name `worker` and text `C-c`
-4. Kill: `tmux-kill` with name `worker`
+2. Watch: `tmux-watch` with name `worker` and pattern `ready`
+3. Capture: `tmux-capture` with name `worker`
+4. Send keys: `tmux-send` with name `worker` and text `C-c`
+5. Kill: `tmux-kill` with name `worker`
 
 Spawn a coding agent:
 

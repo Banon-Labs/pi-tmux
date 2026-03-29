@@ -27,6 +27,10 @@ function outputText(stdout: string, stderr: string): string {
   return text.length > 0 ? text : "(no output)";
 }
 
+function extractWatchLock(text: string): string | undefined {
+  return text.match(/lock '([^']+)'/)?.[1];
+}
+
 const tmuxLaunchIntentParams = Type.Union([
   Type.Object({
     kind: Type.Literal("shell"),
@@ -74,6 +78,25 @@ const tmuxInspectParams = Type.Object({
 });
 export type TmuxInspectInput = Static<typeof tmuxInspectParams>;
 
+const tmuxFocusTargetParams = Type.Union([
+  Type.Object({
+    kind: Type.Literal("pane"),
+    name: Type.String({ description: "Lock name or pane id to focus" }),
+  }),
+  Type.Object({
+    kind: Type.Literal("window"),
+    name: Type.String({
+      description: "Lock name or pane id whose window should be focused",
+    }),
+  }),
+]);
+export type TmuxFocusTargetInput = Static<typeof tmuxFocusTargetParams>;
+
+const tmuxFocusParams = Type.Object({
+  target: tmuxFocusTargetParams,
+});
+export type TmuxFocusInput = Static<typeof tmuxFocusParams>;
+
 const tmuxCaptureParams = Type.Object({
   name: Type.String({
     description: "Lock name or pane id (e.g., worker or %12)",
@@ -103,6 +126,15 @@ const tmuxSendParams = Type.Object({
   ),
 });
 export type TmuxSendInput = Static<typeof tmuxSendParams>;
+
+const tmuxWatchParams = Type.Object({
+  name: Type.String({ description: "Lock name or pane id" }),
+  pattern: Type.String({
+    description:
+      "Bounded regex pattern to watch for in recent pane output before returning the semaphore lock",
+  }),
+});
+export type TmuxWatchInput = Static<typeof tmuxWatchParams>;
 
 const tmuxKillParams = Type.Object({
   name: Type.String({ description: "Lock name or pane id" }),
@@ -154,6 +186,32 @@ export default function (pi: ExtensionAPI) {
         args.push(...params.intent.argv);
       }
 
+      const result = await runTmux(pi, args, signal);
+      const text = outputText(result.stdout, result.stderr);
+
+      if (result.code !== 0) {
+        return {
+          content: [{ type: "text", text }],
+          details: { code: result.code, args },
+          isError: true,
+        };
+      }
+
+      return {
+        content: [{ type: "text", text }],
+        details: { code: result.code, args },
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "tmux-focus",
+    label: "Tmux Focus",
+    description:
+      "Focus a pane or its containing window by lock name or pane id using an explicit safe target kind.",
+    parameters: tmuxFocusParams,
+    async execute(_toolCallId, params, signal) {
+      const args = ["focus", params.target.kind, params.target.name];
       const result = await runTmux(pi, args, signal);
       const text = outputText(result.stdout, result.stderr);
 
@@ -255,9 +313,7 @@ export default function (pi: ExtensionAPI) {
         if (watchResult.code !== 0) {
           text += `\n\n⚠️ Watch setup failed: ${outputText(watchResult.stdout, watchResult.stderr)}`;
         } else {
-          // Extract the lock name from the watch output
-          const match = watchText.match(/lock '([^']+)'/);
-          watchLock = match?.[1];
+          watchLock = extractWatchLock(watchText);
           text += `\n\n${watchText}`;
         }
       }
@@ -297,6 +353,33 @@ export default function (pi: ExtensionAPI) {
       return {
         content: [{ type: "text", text }],
         details: { code: result.code, args },
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "tmux-watch",
+    label: "Tmux Watch",
+    description:
+      "Watch a pane or lock name for a bounded output pattern and return the semaphore lock to wait on.",
+    parameters: tmuxWatchParams,
+    async execute(_toolCallId, params, signal) {
+      const args = ["watch", params.name, params.pattern];
+      const result = await runTmux(pi, args, signal);
+      const text = outputText(result.stdout, result.stderr);
+      const watchLock = extractWatchLock(text);
+
+      if (result.code !== 0) {
+        return {
+          content: [{ type: "text", text }],
+          details: { code: result.code, args, watchLock },
+          isError: true,
+        };
+      }
+
+      return {
+        content: [{ type: "text", text }],
+        details: { code: result.code, args, watchLock },
       };
     },
   });

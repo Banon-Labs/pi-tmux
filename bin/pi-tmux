@@ -35,6 +35,10 @@ last_warned_input_path() {
   printf '%s/last-warned-input.%s' "$STATE_DIR" "$1"
 }
 
+watch_script_path() {
+  printf '%s/watch.%s.sh' "$STATE_DIR" "$1"
+}
+
 mark_coding_agent_lock() {
   local name="$1"
   ensure_state_dir
@@ -383,33 +387,27 @@ find_unique_watch_lock() {
   printf '%s' "$candidate"
 }
 
-# Clean up watch locks and stream infrastructure for a pane
+# Clean up watch locks and watcher state for a pane
 cleanup_watch_state() {
   local name="${1:-}"
   [[ -n "$name" ]] || return 0
 
-  # Remove all watch locks for this pane (<name>:watch, <name>:watch-2, ...)
-  local f
+  local f watch_lock script
   for f in "$LOCK_DIR/${name}:watch" "$LOCK_DIR/${name}:watch-"*; do
-    [[ -e "$f" ]] && rm -f -- "$f"
+    [[ -e "$f" ]] || continue
+    watch_lock="${f##*/}"
+    script="$(watch_script_path "$watch_lock")"
+    rm -f -- "$f" "$script"
+    pkill -f "$script" 2>/dev/null || true
   done
 
-  # Stop pipe-pane and remove stream file
-  local stream
-  stream="$(stream_path "$name")"
-  if [[ -e "$stream" ]]; then
-    # Resolve pane to stop pipe-pane (best-effort, pane may already be dead)
-    local pane
-    pane="$(resolve_pane "$name" 2>/dev/null || true)"
-    if [[ -n "$pane" ]]; then
-      tmux pipe-pane -t "$pane" 2>/dev/null || true
-    fi
-    rm -f -- "$stream"
-  fi
-
-  # Kill any lingering watcher processes for this stream
-  pkill -f "tail -f $(stream_path "$name")" 2>/dev/null || true
+  for script in "$STATE_DIR/watch.${name}:watch.sh" "$STATE_DIR/watch.${name}:watch-"*.sh; do
+    [[ -e "$script" ]] || continue
+    rm -f -- "$script"
+    pkill -f "$script" 2>/dev/null || true
+  done
 }
+
 
 cleanup_target_mapping() {
   local target="${1:-}"
@@ -495,6 +493,36 @@ cmd_inspect() {
   printf 'pane_in_copy_mode: %s\n' "$pane_copy_mode_label"
   printf 'safe_to_interact: %s\n' "$safe_to_interact"
   printf 'safety_notes: %s\n' "$safety_notes"
+}
+
+cmd_focus() {
+  require_tmux
+
+  local kind="${1:-}"
+  local target="${2:-}"
+  [[ -n "$kind" ]] || { echo "error: focus requires <pane|window> <lock-name|pane-id>" >&2; return 1; }
+  [[ -n "$target" ]] || { echo "error: focus requires <pane|window> <lock-name|pane-id>" >&2; return 1; }
+
+  case "$kind" in
+    pane)
+      local pane
+      pane="$(resolve_pane "$target")"
+      tmux select-pane -t "$pane"
+      echo "Focused pane '$target' -> '$pane'."
+      ;;
+    window)
+      local pane window
+      pane="$(resolve_pane "$target")"
+      window="$(tmux display-message -p -t "$pane" '#{window_id}' 2>/dev/null || true)"
+      [[ -n "$window" ]] || { echo "error: failed to resolve window for '$target'" >&2; return 1; }
+      tmux select-window -t "$window"
+      echo "Focused window for '$target' -> '$window'."
+      ;;
+    *)
+      echo "error: focus kind must be 'pane' or 'window'" >&2
+      return 1
+      ;;
+  esac
 }
 
 cmd_capture() {
@@ -767,15 +795,12 @@ cmd_coding_agent() {
 cmd_watch() {
   require_tmux
   ensure_lock_dir
-  ensure_stream_dir
+  ensure_state_dir
 
   local target="${1:-}"
   local pattern="${2:-}"
-  [[ -n "$target" ]] || { echo "error: watch requires <lock-name> <pattern>" >&2; return 1; }
-  [[ -n "$pattern" ]] || { echo "error: watch requires <lock-name> <pattern>" >&2; return 1; }
-
-  # Watch only works with named panes (need a stable name for lock/stream)
-  [[ "$target" != %* ]] || { echo "error: watch requires a lock name, not a pane id" >&2; return 1; }
+  [[ -n "$target" ]] || { echo "error: watch requires <lock-name|pane-id> <pattern>" >&2; return 1; }
+  [[ -n "$pattern" ]] || { echo "error: watch requires <lock-name|pane-id> <pattern>" >&2; return 1; }
 
   local safe_name
   safe_name="$(sanitize_name "$target")"
@@ -787,52 +812,63 @@ cmd_watch() {
   local watch_lock
   watch_lock="$(find_unique_watch_lock "$safe_name")"
 
-  local stream
-  stream="$(stream_path "$safe_name")"
-
-  # Check if the pattern already matches in the current buffer
+  # Check if the pattern already matches in the current buffer.
   local existing
   existing="$(tmux capture-pane -t "$pane" -p -S -500 2>/dev/null || true)"
-  existing="$(printf '%s\n' "$existing" | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')"
+  existing="$(printf '%s\n' "$existing" | sed 's/\[[0-9;]*[a-zA-Z]//g; s/\][^]*//g; s/(B//g')"
   if printf '%s\n' "$existing" | grep -qE "$pattern" 2>/dev/null; then
     echo "Pattern already matched in existing output. No watch needed."
     return 0
   fi
 
-  # Create the watch lock
   printf '%s\n' "$pane" > "$(lock_path "$watch_lock")"
 
-  # Set up pipe-pane → stream file. Always re-set (no -o) in case a previous
-  # pipe died. Replaces any existing pipe, which is fine — all watchers read
-  # from the same stream file via tail -f regardless.
-  tmux pipe-pane -O -t "$pane" "cat >> '${stream}'"
-
-  # Ensure stream file exists (pipe-pane creates it on first write, but tail -f needs it now)
-  touch "$stream"
-
-  # Spawn watcher: tail -f | strip ANSI | grep -m1 → release lock
-  # Uses process substitution so grep is not in the pipeline — when grep exits
-  # execution continues immediately to rm. tail/sed linger until next write
-  # triggers SIGPIPE, then self-clean.
-  local watcher_script="${STREAM_DIR}/${watch_lock}.sh"
-  local watch_lock_path
-  watch_lock_path="$(lock_path "$watch_lock")"
+  local watcher_script
+  watcher_script="$(watch_script_path "$watch_lock")"
 
   cat > "$watcher_script" <<'WATCHER_EOF'
 #!/usr/bin/env bash
-stream="$1"; lock="$2"; pattern="$3"; self="$4"
-grep --line-buffered -m1 -qE "$pattern" \
-  < <(tail -f "$stream" \
-    | sed -u $'s/\x1b\\[[0-9;]*[a-zA-Z]//g; s/\x1b\\][^\x07]*\x07//g; s/\x1b(B//g')
-rm -f "$lock" "$self"
+set -euo pipefail
+
+pane="$1"
+lock="$2"
+pattern="$3"
+self="$4"
+
+cleanup() {
+  rm -f -- "$lock" "$self"
+}
+trap cleanup EXIT INT TERM HUP
+
+while true; do
+  pane_dead="$(tmux display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null || true)"
+  if [[ -z "$pane_dead" || "$pane_dead" == "1" ]]; then
+    exit 0
+  fi
+
+  captured="$(tmux capture-pane -t "$pane" -p -S -500 2>/dev/null || true)"
+  captured="$(printf '%s\n' "$captured" | sed 's/\[[0-9;]*[a-zA-Z]//g; s/\][^]*//g; s/(B//g')"
+
+  if printf '%s\n' "$captured" | grep -qE "$pattern" 2>/dev/null; then
+    exit 0
+  fi
+
+  sleep 0.3
+done
 WATCHER_EOF
   chmod +x "$watcher_script"
-  nohup bash "$watcher_script" "$stream" "$watch_lock_path" "$pattern" "$watcher_script" >/dev/null 2>&1 &
+  nohup bash "$watcher_script" "$pane" "$(lock_path "$watch_lock")" "$pattern" "$watcher_script" >/dev/null 2>&1 &
   disown
 
-  echo "Watch set on '$safe_name' for /$pattern/."
+  local display_target="$target"
+  if [[ "$target" == %* ]]; then
+    display_target="$pane"
+  fi
+
+  echo "Watch set on '$display_target' for /$pattern/."
   echo "semaphore_wait on lock '$watch_lock' to be notified."
 }
+
 
 cmd_list() {
   require_tmux
@@ -844,11 +880,12 @@ usage() {
 Usage:
   pi-tmux launch <lock-name> <cwd> <shell|command> [argv...]
   pi-tmux bash <lock-name> [command...]
+  pi-tmux focus <pane|window> <lock-name|pane-id>
   pi-tmux capture <lock-name|pane-id> [lines]
   pi-tmux inspect <lock-name|pane-id>
   pi-tmux send <lock-name|pane-id> [--no-enter] <text...>
   pi-tmux kill <lock-name|pane-id>
-  pi-tmux watch <lock-name> <pattern>
+  pi-tmux watch <lock-name|pane-id> <pattern>
   pi-tmux coding-agent <lock-name> <folder> [pi args...]
   pi-tmux list
 EOF
@@ -861,6 +898,7 @@ main() {
   case "$cmd" in
     launch) cmd_launch "$@" ;;
     bash) cmd_bash "$@" ;;
+    focus) cmd_focus "$@" ;;
     capture) cmd_capture "$@" ;;
     inspect) cmd_inspect "$@" ;;
     send) cmd_send "$@" ;;

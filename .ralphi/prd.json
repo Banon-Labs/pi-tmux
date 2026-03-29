@@ -1,0 +1,137 @@
+{
+  "project": "pi-tmux",
+  "branchName": "ralph/safe-tmux-orchestration-rails",
+  "description": "Safe tmux orchestration rails for Ralph-aware supervisors",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Safe pane launch for supervised work",
+      "description": "As a Ralph-aware supervisor, I want to launch a tmux pane through a constrained API so that I can start supervised work without shelling out to arbitrary tmux commands.",
+      "acceptanceCriteria": [
+        "The API exposes a dedicated launch operation with explicit inputs for target name, working directory, and command intent.",
+        "Launch refuses arbitrary tmux command strings or raw passthrough mode.",
+        "A successful launch creates a stable lock-to-pane mapping that downstream operations can resolve.",
+        "The launch path is documented as the preferred entry point for orchestrated work.",
+        "npx tsc --noEmit passes after the change."
+      ],
+      "priority": 1,
+      "status": "done",
+      "dependsOn": [],
+      "notes": "",
+      "startedAt": "2026-03-29T13:06:46.018Z",
+      "updatedAt": "2026-03-29T13:17:49.778Z",
+      "completedAt": "2026-03-29T13:17:49.778Z"
+    },
+    {
+      "id": "US-002",
+      "title": "Safe inspection and targeting",
+      "description": "As a supervisor, I want to inspect pane state and identify targets safely so that I can reason about what is running before I send input.",
+      "acceptanceCriteria": [
+        "The API exposes an inspect operation that returns observable state such as pane id, session/window location, current command, and dead/alive status.",
+        "Inspect works by lock name and by explicit pane id.",
+        "The inspect path does not expose a generic tmux command surface.",
+        "The inspection output is sufficient for a supervisor to decide whether a pane is safe to interact with.",
+        "The behavior is verifiable in tmux with a real pane.",
+        "npx tsc --noEmit passes after the change."
+      ],
+      "priority": 2,
+      "status": "done",
+      "dependsOn": [
+        "US-001"
+      ],
+      "notes": "",
+      "startedAt": "2026-03-29T13:17:49.781Z",
+      "updatedAt": "2026-03-29T13:27:54.777Z",
+      "completedAt": "2026-03-29T13:27:54.777Z"
+    },
+    {
+      "id": "US-003",
+      "title": "Safe focus control",
+      "description": "As a supervisor, I want to focus a target pane or window in a bounded way so that I can move attention to the right place without broad tmux control.",
+      "acceptanceCriteria": [
+        "The API exposes a focus operation with explicit target selection.",
+        "Focus only supports the minimal safe target types required by orchestration, not arbitrary tmux subcommands.",
+        "Focus does not change unrelated tmux state outside the requested target.",
+        "The behavior can be observed in an interactive tmux session.",
+        "The interface remains small enough to be reused by pi-ralphi-orchestrator.",
+        "npx tsc --noEmit passes after the change."
+      ],
+      "priority": 3,
+      "status": "done",
+      "dependsOn": [
+        "US-001",
+        "US-002"
+      ],
+      "notes": "",
+      "startedAt": "2026-03-29T13:27:54.781Z",
+      "updatedAt": "2026-03-29T13:36:32.945Z",
+      "completedAt": "2026-03-29T13:36:32.945Z"
+    },
+    {
+      "id": "US-004",
+      "title": "Safe send and watch rails",
+      "description": "As a supervisor, I want to send bounded input and watch for bounded output patterns so that I can drive workflows without arbitrary command execution.",
+      "acceptanceCriteria": [
+        "Send is constrained to text/keys and does not become a generic command passthrough.",
+        "Send preserves current safety behavior around copy mode and protected human input.",
+        "Watch supports a bounded pattern condition that can be used for orchestration readiness or completion.",
+        "Watch cleanup is deterministic and does not leave orphaned state behind.",
+        "pi-semaphore remains the coordination channel for waits, not the command transport.",
+        "npx tsc --noEmit passes after the change."
+      ],
+      "priority": 4,
+      "status": "done",
+      "dependsOn": [
+        "US-001",
+        "US-002"
+      ],
+      "notes": "",
+      "startedAt": "2026-03-29T13:36:32.947Z",
+      "updatedAt": "2026-03-29T13:46:59Z",
+      "completedAt": "2026-03-29T13:46:59Z"
+    },
+    {
+      "id": "US-005",
+      "title": "Safe lifecycle management",
+      "description": "As a supervisor, I want lifecycle operations for cleanup and completion so that I can manage long-running panes safely.",
+      "acceptanceCriteria": [
+        "The API exposes lifecycle operations such as close/kill and completion detection.",
+        "Lifecycle operations clean up lock state and transient watch state.",
+        "Dead or exited panes are handled explicitly rather than guessed at.",
+        "Cleanup behavior is safe to call repeatedly.",
+        "The MVP is validated in tmux before the feature is considered complete.",
+        "npx tsc --noEmit passes after the change."
+      ],
+      "priority": 5,
+      "status": "open",
+      "dependsOn": [
+        "US-001",
+        "US-002",
+        "US-004"
+      ],
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Orchestrator-ready policy boundary",
+      "description": "As the future pi-ralphi-orchestrator, I want a narrow tmux rail API so that policy stays outside low-level transport.",
+      "acceptanceCriteria": [
+        "The public surface is documented as an orchestration rail, not a full tmux API.",
+        "The implementation clearly separates low-level tmux mechanics from higher-level Ralph policy.",
+        "pi-ralphi-orchestrator can use the new API without needing raw tmux passthrough.",
+        "The design leaves room for a future control-mode-backed backend without changing the external behavior.",
+        "npx tsc --noEmit passes after the change."
+      ],
+      "priority": 6,
+      "status": "open",
+      "dependsOn": [
+        "US-001",
+        "US-002",
+        "US-003",
+        "US-004",
+        "US-005"
+      ],
+      "notes": ""
+    }
+  ]
+}

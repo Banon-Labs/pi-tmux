@@ -2,6 +2,8 @@
 - Use a structured `tmux-launch` entry point for supervised work: explicit `name`, `cwd`, and `intent` (`shell` or structured `command` argv) instead of raw tmux command strings.
 - Keep the tmux lock-to-pane mapping stable by writing the pane id immediately on launch and cleaning up via the pane-exit wrapper.
 - Inspect operations should resolve the target first, then query fixed tmux fields in one snapshot and include an explicit `safe_to_interact` summary derived from dead/copy-mode state.
+- Focus operations should be explicit `pane`/`window` kinds backed by `tmux select-pane` and `tmux select-window`; avoid exposing raw tmux focus passthrough.
+- Watch operations should poll a bounded recent capture window and clean up with a per-watch script/trap, while leaving `pi-semaphore` as the wait/coordination channel.
 ---
 
 ## PRD Run Context
@@ -58,4 +60,52 @@ Corrective Plan: N/A
     - Verification should cover both lock-name resolution and direct pane-id targeting.
   - Useful context:
     - `safe_to_interact` is derived from dead/copy-mode state, so supervisors can quickly decide whether to send input.
+---
+## 2026-03-29T13:35:11Z - US-003
+Session: N/A
+Review Outcome: PASS
+Trajectory: ON_TRACK
+Trajectory Notes: N/A
+Corrective Plan: N/A
+- What was implemented
+  - Added a bounded `tmux-focus` operation with explicit `pane` and `window` target kinds.
+  - Wired the new focus rail through `bin/pi-tmux`, the Pi extension, and the README tool docs.
+  - Marked US-003 done in the PRD after the interactive tmux smoke test passed.
+- Files changed
+  - extensions/tmux.ts
+  - bin/pi-tmux
+  - README.md
+  - .ralphi/prd.json
+  - .ralphi/progress.txt
+- **Learnings for future iterations:**
+  - Patterns discovered:
+    - Focus should stay explicit and narrow: `pane` uses `tmux select-pane`, while `window` uses `tmux select-window` on the resolved target.
+  - Gotchas encountered:
+    - The smoke test was easiest to prove by focusing a detached launch window, then splitting a pane and focusing that pane by id.
+    - Remember to clean up temporary tmux panes/windows after smoke testing so the workspace stays tidy.
+  - Useful context:
+    - `tmux-focus` is now documented as the safe rail for shifting attention without exposing broad tmux control.
+---
+## 2026-03-29T13:46:59Z - US-004
+Session: agent-pi-tmux-us4
+Review Outcome: PASS
+Trajectory: ON_TRACK
+Trajectory Notes: N/A
+Corrective Plan: N/A
+- What was implemented
+  - Added a dedicated `tmux-watch` rail and kept `tmux-send` constrained to key/text input.
+  - Reworked watch setup to use bounded capture-pane polling with self-cleaning lock/script state instead of shared pipe-pane streams.
+  - Updated the README tool table and examples to surface the watch rail.
+- Files changed
+  - bin/pi-tmux
+  - extensions/tmux.ts
+  - README.md
+  - .ralphi/prd.json
+  - .ralphi/progress.txt
+- **Learnings for future iterations:**
+  - Patterns discovered:
+    - Bounded watch checks are simpler to reason about when they poll a fixed capture window and clean up through an EXIT trap.
+  - Gotchas encountered:
+    - When testing send/watch rails, a detached tmux session plus a temporary log file made it easy to prove both behavior and cleanup.
+    - `tmux-watch` should return a semaphore lock name; `pi-semaphore` still stays on the wait side, not the transport side.
 ---
