@@ -26,7 +26,7 @@ pi -e git:github.com/offline-ant/pi-tmux
 |------|-------------|
 | `tmux-launch` | Preferred entry point for supervised work. Launch a shell or structured command argv in a new pane with an explicit lock name and working directory. |
 | `tmux-bash` | Legacy convenience helper for launching a shell-oriented pane. Prefer `tmux-launch` for new orchestration flows. |
-| `tmux-capture` | Capture output from a pane by lock name or pane id |
+| `tmux-capture` | Capture output from a pane by lock name or pane id; set `ansi: true` to preserve escape sequences and render styled output in Pi |
 | `tmux-inspect` | Inspect a pane by lock name or pane id and return observable state, including lifecycle/completion state, for safe targeting |
 | `tmux-focus` | Focus a pane or its containing window by lock name or pane id |
 | `tmux-send` | Send text or keys to a pane by lock name or pane id; for coordinated workflows, pair with `semaphore_wait` on the same lock name (unless the command launches a nested pi, then wait on the inner lock) |
@@ -72,9 +72,10 @@ This allows any agent in the same tmux server to control panes it did not spawn,
 1. Start: `tmux-launch` with name `worker`, cwd `../project`, intent `command`, argv `npm run dev`
 2. Watch: `tmux-watch` with name `worker` and pattern `ready`
 3. Capture: `tmux-capture` with name `worker`
-4. Send keys: `tmux-send` with name `worker` and text `C-c`
-5. Close: `tmux-close` with name `worker`
-6. Force cleanup if needed: `tmux-kill` with name `worker`
+4. ANSI capture: `tmux-capture` with name `worker` and `ansi: true`
+5. Send keys: `tmux-send` with name `worker` and text `C-c`
+6. Close: `tmux-close` with name `worker`
+7. Force cleanup if needed: `tmux-kill` with name `worker`
 
 Spawn a coding agent:
 

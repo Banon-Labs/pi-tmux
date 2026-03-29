@@ -8,6 +8,7 @@
 
 import * as path from "node:path";
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import { Text } from "@mariozechner/pi-tui";
 import { Type, type Static } from "@sinclair/typebox";
 import {
   createScriptedTmuxTransport,
@@ -51,6 +52,34 @@ const tmuxLaunchParams = Type.Object({
 });
 export type TmuxLaunchInput = Static<typeof tmuxLaunchParams>;
 
+type TmuxCaptureDetails = {
+  code: number;
+  args: string[];
+  watchLock?: string;
+  ansi?: boolean;
+  lineCount?: number;
+};
+
+function renderTmuxCaptureSummary(result: any): string {
+  const details = result.details as TmuxCaptureDetails | undefined;
+  const lineCount =
+    details?.lineCount ??
+    (result.content[0]?.type === "text"
+      ? result.content[0].text.split("\n").length
+      : 0);
+  const parts = [`Captured ${String(lineCount)} line${lineCount === 1 ? "" : "s"}`];
+
+  if (details?.ansi === true) {
+    parts.push("ANSI preserved");
+  }
+
+  if (details?.watchLock) {
+    parts.push(`watch lock: ${details.watchLock}`);
+  }
+
+  return parts.join(" · ");
+}
+
 const tmuxBashParams = Type.Object({
   name: Type.String({
     description: "Lock name for the spawned tmux pane",
@@ -93,6 +122,12 @@ const tmuxCaptureParams = Type.Object({
   }),
   lines: Type.Optional(
     Type.Number({ description: "Number of lines to capture (default: 500)" }),
+  ),
+  ansi: Type.Optional(
+    Type.Boolean({
+      description:
+        "Preserve ANSI escape sequences from the tmux pane and render them in Pi.",
+    }),
   ),
   watch: Type.Optional(
     Type.String({
@@ -175,7 +210,7 @@ export default function (pi: ExtensionAPI) {
     description:
       "Preferred entry point for supervised work. Launch a shell or structured command argv in a tmux pane with an explicit lock name and working directory.",
     parameters: tmuxLaunchParams,
-    async execute(_toolCallId, params, signal) {
+    async execute(_toolCallId, params, signal, _onUpdate, _ctx) {
       const args = ["launch", params.name, params.cwd, params.intent.kind];
       if (params.intent.kind === "command") {
         args.push(...params.intent.argv);
@@ -279,26 +314,35 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
-  pi.registerTool({
+  pi.registerTool<typeof tmuxCaptureParams, TmuxCaptureDetails>({
     name: "tmux-capture",
     label: "Tmux Capture",
     description:
-      "Capture output from a tmux pane by lock name or pane id.",
+      "Capture output from a tmux pane by lock name or pane id. Set ansi=true to preserve escape sequences and render styled output in Pi.",
     parameters: tmuxCaptureParams,
     async execute(_toolCallId, params, signal) {
-      const args = ["capture", params.name, String(params.lines ?? 500)];
+      const args = [
+        "capture",
+        ...(params.ansi === true ? ["--ansi"] : []),
+        params.name,
+        String(params.lines ?? 500),
+      ];
       const result = await tmux.run(args, signal);
       let text = outputText(result.stdout, result.stderr);
 
       if (result.code !== 0) {
         return {
           content: [{ type: "text", text }],
-          details: { code: result.code, args, watchLock: undefined },
+          details: {
+            code: result.code,
+            args,
+            watchLock: undefined,
+            ansi: params.ansi === true,
+          },
           isError: true,
         };
       }
 
-      // Set up a watch if requested
       let watchLock: string | undefined;
       if (params.watch) {
         const watchArgs = ["watch", params.name, params.watch];
@@ -316,8 +360,54 @@ export default function (pi: ExtensionAPI) {
       const details = { code: result.code, args, watchLock };
       return {
         content: [{ type: "text", text }],
-        details,
+        details: {
+          ...details,
+          ansi: params.ansi === true,
+          lineCount: text.split("\n").length,
+        },
       };
+    },
+    renderCall(args, theme) {
+      let text = theme.fg("toolTitle", theme.bold("tmux capture "));
+      text += theme.fg("accent", args.name);
+      text += theme.fg("dim", ` (${String(args.lines ?? 500)} lines)`);
+      if (args.ansi === true) {
+        text += theme.fg("success", " [ansi]");
+      }
+      if (args.watch) {
+        text += theme.fg("warning", " [watch]");
+      }
+      return new Text(text, 0, 0);
+    },
+    renderResult(result, options, theme) {
+      if (options.isPartial) {
+        return new Text(theme.fg("warning", "Capturing..."), 0, 0);
+      }
+
+      const content = result.content[0];
+      if (content?.type !== "text") {
+        return new Text(theme.fg("error", "No content"), 0, 0);
+      }
+
+      if (options.expanded) {
+        return new Text(content.text, 0, 0);
+      }
+
+      const details = result.details as TmuxCaptureDetails | undefined;
+      if (details?.ansi === true) {
+        const allLines = content.text.split("\n");
+        const previewLines = allLines.slice(0, 8);
+        const remainingLineCount = Math.max(0, allLines.length - previewLines.length);
+        const preview =
+          remainingLineCount > 0
+            ? `${previewLines.join("\n")}\n${theme.fg("dim", `... ${String(remainingLineCount)} more lines`)}`
+            : previewLines.join("\n");
+        return new Text(preview, 0, 0);
+      }
+
+      const summary = renderTmuxCaptureSummary(result);
+      const colorKey = ((result.details as TmuxCaptureDetails | undefined)?.code ?? 0) !== 0 ? "error" : "success";
+      return new Text(theme.fg(colorKey, summary), 0, 0);
     },
   });
 
